@@ -1,0 +1,111 @@
+---
+title: "Inflation per State vs National rate"
+output: html_document
+---
+
+# Comparing State and County Local vs Aggregate Inflation
+Prior work on inflation has revealed systematic differences in exposure to inflation based on income level when looking at household level inflation (Kaplan and Wohl 2017). They showed that income was correlated to experienced deviation from inflation and highlighted the downsides of tracking a single value for inflation in a heterogenous landscape.
+
+As a proof of concept, I will attempt to recreate key regressions from the study using publically accessible State Level data. 
+
+
+## Setup and Steps
+
+I have included raw and and processed versions of the data. The script `create_cleaned_inflation_data` created processed CSV for ease of running regressions.
+
+To replicate this study with updated data:
+
+1.  Go to BEA (Bureau of Economic Analysis) and download the relevant PCE data
+  1.  PCE level per state
+  2.  State GDP data
+2.  Go to the US Census data to account for weighting by state population
+  1. Download 2020 onwards annual census data for state population
+  2. Download the decennial census data for state population. For the sake of simplicity, we assume the state population remains the same for the 10 years following the decennial.  
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(quantreg)
+library(modelsummary)
+
+# Constants for easy reference
+US_GEOFIPS <- "00000"
+TOTAL_PCE_LINECODE <- 1 
+
+# Load data
+per_diff_df <- read.csv("data/processed/pce_percentage_diff.csv")
+# Preprocessed data with each row having the regression variables per state + year
+regression_df <- read.csv("data/processed/state_pce_census_data.csv")
+```
+
+## Time Series Plots
+
+Looking at high level trends of per capita income vs inflation growth per state
+
+First looking at pct change in per state over time, just to see if anything stands out
+
+```{r}
+agg_pce_df <- per_diff_df |> 
+  filter(LineCode==TOTAL_PCE_LINECODE & GeoFIPS!=US_GEOFIPS) |> 
+  pivot_longer(cols=starts_with("X20"), names_to = "Year", values_to = "pce_change")
+agg_pce_df <- agg_pce_df |> mutate(clean_year=sub("X", "", Year))
+ggplot(agg_pce_df, aes(x=clean_year, y=pce_change)) + geom_line(linewidth = 1.5) + xlab("Year") + ylab("Inflation (% change)")
+```
+The COVID 19 years stand out as record falls and increase in inflation. We will address this later in the investigation.
+
+
+## Replicating Inflation Study
+
+Running a quantile regression of state PCE change against National PCE change
+
+```{r}
+taus <- c(0.1, 0.2, .3,.4,.5,.6,.7,.8,.9)
+fit_multi <- rq(us_pce ~ pce_pecentage, data=regression_df, tau = taus, weights=est_population)
+
+# Standard Errors are all significant, uncomment to view
+# summary(fit_multi, se = "nid")
+
+# Compare coefficients per decile
+print(fit_multi)
+```
+
+Similar to the referenced paper, we see the coefficients are higher for the higher deciles. For 1% increase in inflation raises the gap between by almost .1 percentage point (versus .2 pt in the paper)
+
+## Regressions
+
+Weighted regression of deviation of inflation on GDP, income and disposible income
+
+```{r}
+wls_model <- lm(diff_pce ~ gdp + personal_income + disposible_income, data = regression_df, weights = est_population)
+summary(wls_model)
+```
+
+The above regression has significant coefficients, but very low influence of each coefficient on predicting the deviation from US aggregate. Looking at a median regression to mitigate outliers
+
+```{r}
+median_model <- rq(diff_pce ~ gdp + personal_income + disposible_income, data=regression_df, tau = c(.5), weights=est_population)
+modelsummary(list("(1) WLS"=wls_model, "(2) Median"=median_model))
+```
+
+## Eliminating 2020 and 2021
+
+Per the earlier time series plots, 2020 and 2021 were major outlier years due to the COVID supply shocks. I will repeat the regressions without these years to see if the findings hold:
+
+```{r}
+filtered_regression_df <- filter(regression_df, year!=2020 & year!=2021)
+fit_multi <- rq(us_pce ~ pce_pecentage, data=filtered_regression_df, tau = taus, weights=est_population)
+# Standard Errors are all significant, uncomment to view
+# summary(fit_multi, se="nid")
+print(fit_multi)
+```
+With the outlier years removed, the pattern is even stronger with a percentage of inflation account for a .4 percentage point gap difference in experienced inflation by state. 
+
+```{r}
+filtered_wls_model <- lm(diff_pce ~ gdp + personal_income + disposible_income, data = filtered_regression_df, weights = est_population)
+filtered_median_model <- rq(diff_pce ~ gdp + personal_income + disposible_income, data=filtered_regression_df, tau = c(.5), weights=est_population)
+modelsummary(list("(1) WLS"=wls_model, "(2) Median"=median_model, "(3) WLS Filtered"=filtered_wls_model, "(4) Median Filtered"=filtered_median_model))
+```
+We achieve the same results without the outlier years where there is no meaningful impact of GDP, income or disposible income on deviation of inflation.
+
+Note: the authors run a regression buckets of household income (due to how income is self reported in the survey). We have exact numbers so we can run regressions on gdp/income as quantitative variables. 
