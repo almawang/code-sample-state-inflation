@@ -1,6 +1,6 @@
 ---
-title: "Inflation per State vs National rate"
-output: html_document
+title: "Inflation at State vs National rate"
+output: pdf_document
 ---
 
 # Comparing State and County Local vs Aggregate Inflation

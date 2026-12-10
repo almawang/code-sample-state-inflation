@@ -9,3 +9,5 @@ To rerun using new data(see [R notebook](PCEPerState.Rmd) for data sources), add
 ```{bash}
 Rscript create_cleaned_inflation_data.R
 ```
+
+A knit readable version of the report is available at [`PCE_PerState.pdf`](PCE_PerState.pdf).
